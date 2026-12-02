@@ -5,24 +5,26 @@ from bybit_client import BybitClient
 
 st.set_page_config(page_title="資料診斷", layout="wide")
 st.title("Bybit 資料診斷 V0.1")
-st.caption("Cloud Run 部署後先跑這一頁；8 項全部 PASS 再繼續開發 SMC。")
+st.caption("部署後先跑這一頁；9 項全部 PASS 再使用策略。")
 
 symbol = st.sidebar.text_input("測試交易對", "BTCUSDT").upper().strip()
 client = BybitClient()
 
 tests = []
 
-def run_test(name, fn, detail_fn=None):
+def run_test(name, fn, detail_fn=None, validator=None):
     try:
         value = fn()
         ok = value is not None
         if isinstance(value, pd.DataFrame):
             ok = not value.empty
-        detail = detail_fn(value) if detail_fn else ""
+        if ok and validator is not None:
+            ok = bool(validator(value))
+        detail = detail_fn(value) if detail_fn and value is not None and not (isinstance(value, pd.DataFrame) and value.empty) else ""
         tests.append({
             "項目": name,
             "狀態": "PASS" if ok else "FAIL",
-            "詳細": detail if ok else "無資料",
+            "詳細": detail or ("正常" if ok else "無資料"),
         })
         return value
     except Exception as e:
@@ -53,6 +55,7 @@ if st.button("執行完整診斷", type="primary"):
             f"總Ticker {len(x)} 檔；"
             f"{symbol}={'有' if symbol in set(x['symbol']) else '無'}"
         ),
+        validator=lambda x: 'symbol' in x.columns and symbol in set(x['symbol']),
     )
 
     k5 = run_test(
@@ -106,6 +109,6 @@ if st.button("執行完整診斷", type="primary"):
         st.error(f"資料診斷未完成：PASS {passes}/{total}")
 
     st.info(
-        "如果這裡仍出現 403，先不要修改策略程式；"
-        "代表目前 Cloud Run 出站位置仍被 Bybit 拒絕。"
+        "如果這裡出現 403，先確認 API 連線；"
+        "可能為部署端 IP 地區限制或 IP 限頻，不能僅憑 403 判定原因。"
     )
