@@ -12,7 +12,10 @@ def rsi(close, period=14):
     au = up.ewm(alpha=1/period, adjust=False, min_periods=period).mean()
     ad = dn.ewm(alpha=1/period, adjust=False, min_periods=period).mean()
     rs = au / ad.replace(0, np.nan)
-    return 100 - 100/(1+rs)
+    result = 100 - 100/(1+rs)
+    result = result.mask((ad == 0) & (au > 0), 100.0)
+    result = result.mask((ad == 0) & (au == 0), 50.0)
+    return result
 
 def atr(df, period=14):
     pc = df["close"].shift(1)

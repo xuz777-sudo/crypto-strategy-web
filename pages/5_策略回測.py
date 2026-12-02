@@ -15,12 +15,15 @@ if st.button("開始回測",type="primary"):
     try:
         c=BybitClient(); end=datetime.now(timezone.utc); start=end-timedelta(days=int(days))
         df=c.kline_range(symbol,"5",int(start.timestamp()*1000),int(end.timestamp()*1000))
+        if not df.empty:
+            df=df.loc[df["startTime"]+pd.Timedelta(minutes=5)<=pd.Timestamp(end)].copy()
         t,s=run_backtest(df,BacktestConfig(fee_pct=fee,slippage_pct=slip,use_long=use_long,use_short=use_short))
         a,b,d,e=st.columns(4); a.metric("交易",s["trades"])
         b.metric("勝率","N/A" if pd.isna(s["win_rate"]) else f"{s['win_rate']:.1f}%")
         d.metric("平均淨報酬","N/A" if pd.isna(s["avg_return"]) else f"{s['avg_return']:+.2f}%")
         e.metric("Profit Factor","N/A" if pd.isna(s["profit_factor"]) else ("∞" if s["profit_factor"]==float("inf") else f"{s['profit_factor']:.2f}"))
-        if t.empty: st.warning("期間內沒有符合條件的交易。")
+        if df.empty: st.warning("期間內沒有已收盤的 K 線資料。")
+        elif t.empty: st.warning("期間內沒有符合條件的交易。")
         else: st.dataframe(t,use_container_width=True,hide_index=True)
     except Exception as e:
         st.error(f"回測失敗：{e}")
