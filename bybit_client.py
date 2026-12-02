@@ -19,6 +19,10 @@ class BybitClient:
     def _get(self, path: str, params: dict | None = None) -> dict:
         url = self.base_url.rstrip("/") + path
         r = requests.get(url, params=params or {}, timeout=self.timeout)
+        if r.status_code == 403:
+            raise BybitAPIError(f"{path}: HTTP 403；請確認部署端 IP 所在地是否受支援，或是否觸發 IP 限頻。")
+        if r.status_code == 429:
+            raise BybitAPIError(f"{path}: HTTP 429；觸發 API 頻率保護。")
         r.raise_for_status()
         obj = r.json()
         if int(obj.get("retCode", -1)) != 0:
@@ -111,11 +115,12 @@ class BybitClient:
             time.sleep(pause)
 
         if not parts:
-            return pd.DataFrame()
+            return pd.DataFrame(columns=["startTime","open","high","low","close","volume","turnover"])
         out = pd.concat(parts, ignore_index=True)
         out = out.drop_duplicates("startTime").sort_values("startTime").reset_index(drop=True)
-        ms = out["startTime"].astype("int64") // 10**6
-        return out.loc[(ms >= int(start_ms)) & (ms <= int(end_ms))].reset_index(drop=True)
+        start = pd.to_datetime(start_ms, unit="ms", utc=True)
+        end = pd.to_datetime(end_ms, unit="ms", utc=True)
+        return out.loc[(out["startTime"] >= start) & (out["startTime"] <= end)].reset_index(drop=True)
 
     def open_interest(self, symbol: str, interval_time: str = "5min",
                       limit: int = 20) -> pd.DataFrame:
