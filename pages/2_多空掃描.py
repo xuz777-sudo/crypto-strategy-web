@@ -13,18 +13,20 @@ from smc_engine import analyze_smc
 from score_engine import score_symbol
 from strategy_engine import build_trade_plan
 from cloud_state import CloudStateStore
+from scan_settings import load_settings, save_settings, restore_settings, widget
+from binance_market import tradable_symbols, render_flow
 
 
 # =============================================================================
 # Page
 # =============================================================================
 
-st.set_page_config(page_title="多空掃描 V0.5.2", layout="wide")
+st.set_page_config(page_title="多空掃描 V0.6.0", layout="wide")
 
 from auth_gate import require_login
 require_login()
 
-st.title("全市場多空掃描 V0.5.2｜SMC 二階段精查＋GitHub 免費保存")
+st.title("全市場多空掃描 V0.6.0｜SMC 二階段精查＋GitHub 免費保存")
 st.caption(
     "預設掃描全部 Bybit USDT 永續，不綁成交量排名。"
     "建立清單後按一次「開始／繼續自動掃描」，系統會自動分批往下掃到全部完成；"
@@ -197,7 +199,7 @@ def zone_text_zh(smc):
     return zone_zh(dealing_range.get("zone", "-"))
 
 
-def build_universe(client: BybitClient, mode: str, quick_n: int) -> pd.DataFrame:
+def build_universe(client: BybitClient, mode: str, quick_n: int, exchange_filter: str = 'Bybit 全部 USDT 永續') -> pd.DataFrame:
     """
     全市場：
       - 全部 USDT 永續
@@ -221,6 +223,14 @@ def build_universe(client: BybitClient, mode: str, quick_n: int) -> pd.DataFrame
         .copy()
     )
     universe["symbol"] = universe["symbol"].astype(str).str.upper()
+    if exchange_filter == "僅幣安可交易 USDT 永續":
+        allowed = tradable_symbols()
+        universe = universe[universe["symbol"].isin(allowed)].copy()
+        if "baseCoin" in instruments.columns:
+            bybit_base = instruments.set_index("symbol")["baseCoin"].to_dict()
+            universe = universe[universe["symbol"].map(lambda s: bybit_base.get(s) == allowed.get(s))]
+        if universe.empty:
+            raise RuntimeError("幣安與 Bybit 沒有可比對的交易對")
 
     if not tickers.empty and "symbol" in tickers.columns:
         keep_cols = [
@@ -1059,12 +1069,14 @@ if "cloud_autorestore_attempted" not in st.session_state:
 
 client = BybitClient()
 
+load_settings()
 st.sidebar.markdown("### 掃描設定")
 
 mode = st.sidebar.radio(
     "掃描範圍",
     ["全市場｜全部 USDT 永續", "快速測試｜流動性前 N"],
     index=0,
+    **widget("mode"),
 )
 
 quick_n = st.sidebar.number_input(
@@ -1074,7 +1086,23 @@ quick_n = st.sidebar.number_input(
     value=30,
     step=10,
     disabled=(mode != "快速測試｜流動性前 N"),
+    **widget("quick_n"),
 )
+
+exchange_filter = st.sidebar.radio(
+    "交易所篩選",
+    ["Bybit 全部 USDT 永續", "僅幣安可交易 USDT 永續"],
+    **widget("exchange_filter"),
+)
+st.sidebar.caption("幣安模式取兩所同名且基礎資產相同的 USDT 永續交集；策略分數仍使用 Bybit 資料。")
+st.sidebar.button("保存篩選條件", on_click=save_settings, args=(True,), key="scan_save_settings")
+st.sidebar.button("恢復雲端篩選條件", on_click=restore_settings, key="scan_restore_settings")
+if st.session_state.get("_settings_error"):
+    st.sidebar.warning("條件雲端保存/讀取異常：" + st.session_state["_settings_error"])
+elif st.session_state.get("_settings_saved_at"):
+    st.sidebar.caption("條件已保存 UTC：" + st.session_state["_settings_saved_at"])
+else:
+    st.sidebar.caption("首次使用新版；請保存一次現有條件。")
 
 batch_size = st.sidebar.number_input(
     "每批最多掃描檔數",
@@ -1083,6 +1111,7 @@ batch_size = st.sidebar.number_input(
     value=30,
     step=5,
     help="這是每批大小，不是全市場候選上限。",
+    **widget("batch_size"),
 )
 
 batch_time_limit = st.sidebar.number_input(
@@ -1092,6 +1121,7 @@ batch_time_limit = st.sidebar.number_input(
     value=210,
     step=10,
     help="若本批已接近此時間，會提早結束並自動進下一批。",
+    **widget("batch_time_limit"),
 )
 
 per_symbol_cooldown = st.sidebar.number_input(
@@ -1101,6 +1131,7 @@ per_symbol_cooldown = st.sidebar.number_input(
     value=0.08,
     step=0.02,
     format="%.2f",
+    **widget("per_symbol_cooldown"),
 )
 
 between_batch_delay = st.sidebar.number_input(
@@ -1110,6 +1141,7 @@ between_batch_delay = st.sidebar.number_input(
     value=1.5,
     step=0.5,
     format="%.1f",
+    **widget("between_batch_delay"),
 )
 
 max_retries = st.sidebar.number_input(
@@ -1118,6 +1150,7 @@ max_retries = st.sidebar.number_input(
     max_value=5,
     value=2,
     step=1,
+    **widget("max_retries"),
 )
 
 retry_delay = st.sidebar.number_input(
@@ -1127,6 +1160,7 @@ retry_delay = st.sidebar.number_input(
     value=0.8,
     step=0.2,
     format="%.1f",
+    **widget("retry_delay"),
 )
 
 min_show_score = st.sidebar.slider(
@@ -1135,6 +1169,7 @@ min_show_score = st.sidebar.slider(
     max_value=90,
     value=55,
     step=5,
+    **widget("min_show_score"),
 )
 
 st.sidebar.markdown("---")
@@ -1187,6 +1222,7 @@ precision_include_mode = st.sidebar.radio(
     "精查候選",
     ["多空就緒＋高分觀察", "僅多空就緒", "僅高分觀察"],
     index=0,
+    **widget("precision_include_mode"),
 )
 
 precision_watch_threshold = st.sidebar.slider(
@@ -1195,6 +1231,7 @@ precision_watch_threshold = st.sidebar.slider(
     max_value=90,
     value=70,
     step=5,
+    **widget("precision_watch_threshold"),
 )
 
 precision_trigger_score = st.sidebar.slider(
@@ -1203,6 +1240,7 @@ precision_trigger_score = st.sidebar.slider(
     max_value=100,
     value=70,
     step=5,
+    **widget("precision_trigger_score"),
 )
 
 precision_batch_size = st.sidebar.number_input(
@@ -1211,6 +1249,7 @@ precision_batch_size = st.sidebar.number_input(
     max_value=50,
     value=15,
     step=5,
+    **widget("precision_batch_size"),
 )
 
 precision_batch_time_limit = st.sidebar.number_input(
@@ -1219,6 +1258,7 @@ precision_batch_time_limit = st.sidebar.number_input(
     max_value=260,
     value=210,
     step=10,
+    **widget("precision_batch_time_limit"),
 )
 
 precision_cooldown = st.sidebar.number_input(
@@ -1228,6 +1268,7 @@ precision_cooldown = st.sidebar.number_input(
     value=0.12,
     step=0.02,
     format="%.2f",
+    **widget("precision_cooldown"),
 )
 
 precision_between_batch_delay = st.sidebar.number_input(
@@ -1237,9 +1278,10 @@ precision_between_batch_delay = st.sidebar.number_input(
     value=1.5,
     step=0.5,
     format="%.1f",
+    **widget("precision_between_batch_delay"),
 )
 
-signature = f"{mode}|{int(quick_n)}"
+signature = f"{mode}|{int(quick_n)}" + ("|BINANCE" if exchange_filter == "僅幣安可交易 USDT 永續" else "")
 
 
 
@@ -1265,11 +1307,12 @@ if clear_clicked:
     st.rerun()
 
 if build_clicked:
+    save_settings()
     reset_scan()
 
     try:
         with st.spinner("正在建立全市場掃描清單..."):
-            universe_df = build_universe(client, mode, int(quick_n))
+            universe_df = build_universe(client, mode, int(quick_n), exchange_filter)
 
         st.session_state["scan_universe"] = universe_df.to_dict("records")
         st.session_state["scan_pos"] = 0
@@ -1958,6 +2001,11 @@ if current_position >= total:
             r2.metric("空頭進場條件成立", len(trade_short))
             r3.metric("等待進場觸發", len(waiting))
             r4.metric("第二階段淘汰", len(eliminated))
+
+            # Use a separate section without changing the established strategy scores.
+            if not st.session_state.get("precision_auto", False):
+                entry_symbols = pd.concat([trade_long, trade_short])["交易對"].dropna().astype(str).unique().tolist()
+                render_flow(entry_symbols)
 
             precision_tabs = st.tabs(
                 ["最終優先清單", "多頭", "空頭", "全部精查", "精查錯誤"]

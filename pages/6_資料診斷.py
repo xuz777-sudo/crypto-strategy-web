@@ -8,8 +8,8 @@ st.set_page_config(page_title="資料診斷", layout="wide")
 from auth_gate import require_login
 require_login()
 
-st.title("Bybit 資料診斷 V0.1")
-st.caption("Cloud Run 部署後先跑這一頁；8 項全部 PASS 再繼續開發 SMC。")
+st.title("Bybit 資料診斷 V0.6.0")
+st.caption("Bybit 9 項公開行情診斷與系統健檢。")
 
 symbol = st.sidebar.text_input("測試交易對", "BTCUSDT").upper().strip()
 client = BybitClient()
@@ -111,5 +111,76 @@ if st.button("執行完整診斷", type="primary"):
 
     st.info(
         "如果這裡仍出現 403，先不要修改策略程式；"
-        "代表目前 Cloud Run 出站位置仍被 Bybit 拒絕。"
+        "可能是部署端 IP 地區限制或限頻；請先確認連線。"
     )
+
+
+# System health checks are independent from the nine market-data tests.
+import os
+from datetime import datetime, date
+from zoneinfo import ZoneInfo
+from cloud_state import CloudStateStore
+from binance_market import tradable_symbols, flow_5m
+
+st.markdown("---")
+st.header("系統健檢｜Token 與雲端儲存")
+store = CloudStateStore()
+expiry = os.getenv("GITHUB_STATE_TOKEN_EXPIRES", "").strip()
+today = datetime.now(ZoneInfo("Asia/Taipei")).date()
+if not expiry:
+    st.warning("尚未登記 GitHub Token 到期日；請設定 GITHUB_STATE_TOKEN_EXPIRES（YYYY-MM-DD）。")
+else:
+    try:
+        days = (date.fromisoformat(expiry) - today).days
+        st.metric("GitHub Token 剩餘日曆天數", days)
+        st.caption("登記到期日：" + expiry + "（手動設定，非 GitHub 即時驗證）")
+        if days <= 0:
+            st.error("Token 已到登記到期日，請更新。")
+        elif days <= 14:
+            st.warning("Token 將於14天內到期，請更新。")
+        else:
+            st.info("登記的 Token 有效期尚充足；仍須執行連線檢查。")
+    except ValueError:
+        st.error("到期日格式錯誤，請使用 YYYY-MM-DD。")
+
+if st.button("執行系統健檢", key="system_health_check"):
+    checks = []
+    result = store.status()
+    checks.append({"項目":"GitHub 儲存庫","狀態":"PASS" if result.get("ok") else "FAIL","說明":result.get("message")})
+    try:
+        body=store.load("settings/market_scan")
+        checks.append({"項目":"雲端條件讀取","狀態":"PASS" if body else "尚無檔案","說明":str(body.get("saved_at_utc","-")) if body else "首次請在多空掃描保存條件"})
+    except Exception as exc:
+        checks.append({"項目":"雲端條件讀取","狀態":"FAIL","說明":str(exc)})
+    try:
+        symbols=tradable_symbols()
+        checks.append({"項目":"幣安 USDT 永續清單","狀態":"PASS","說明":f"{len(symbols)} 檔"})
+        flow=flow_5m("BTCUSDT")
+        checks.append({"項目":"幣安5分K主動成交額","狀態":"PASS","說明":f"{len(flow)} 根已收盤K"})
+    except Exception as exc:
+        checks.append({"項目":"幣安公開行情","狀態":"FAIL","說明":str(exc)})
+    st.dataframe(pd.DataFrame(checks),use_container_width=True,hide_index=True)
+if st.button("測試 GitHub 讀寫（獨立測試檔）", key="system_write_check"):
+    try:
+        stamp=datetime.now(ZoneInfo("UTC")).isoformat()
+        store.save("diagnostics/write_probe", {"probe":stamp})
+        readback=store.load("diagnostics/write_probe")
+        if not readback or readback.get("payload",{}).get("probe")!=stamp:
+            raise RuntimeError("讀回內容不一致")
+        st.success("GitHub 讀寫 PASS；未修改任何策略或交易紀錄。")
+    except Exception as exc:
+        st.error(f"GitHub 讀寫 FAIL：{exc}")
+
+with st.expander("GitHub Token 更新教學", expanded=True):
+    st.markdown("""
+1. 開啟 [GitHub Fine-grained Token](https://github.com/settings/personal-access-tokens/new)。
+2. Token name 自訂；Expiration 選 90 days 或所需有效期限。
+3. Resource owner 選你的帳號；Only select repositories 選 crypto-strategy-state。
+4. Add permissions → Contents → Read and write；Metadata 保持 Read-only。
+5. Generate token，複製後直接到 Render 管理頁 Environment。
+6. 更新 GITHUB_STATE_TOKEN，並把 GitHub 顯示的新到期日填入 GITHUB_STATE_TOKEN_EXPIRES（YYYY-MM-DD）。
+7. 保留 APP_PASSWORD 與其他設定，Save, rebuild, and deploy。
+8. 回到本頁測試 GitHub 讀寫，確認成功後再撤銷舊 Token。
+    
+請勿將 Token 放進公開 GitHub、截圖或聊天。Bybit / 幣安公開行情不需要 Token。
+""")
