@@ -196,7 +196,7 @@ def render_market_chart(candles,flow,bybit=False):
     fig=make_subplots(rows=3,cols=1,shared_xaxes=not bybit,row_heights=[.55,.25,.20],vertical_spacing=.07)
     fig.add_trace(go.Candlestick(x=candles["time"],open=candles["open"],high=candles["high"],low=candles["low"],close=candles["close"],name="5分K"),row=1,col=1)
     if bybit:
-        bars=flow.set_index("time")[["buy_quote","sell_quote"]].resample("5s").sum()
+        bars=flow.groupby(flow["time"].dt.floor("5s"))[["buy_quote","sell_quote"]].sum()
         # Avoid plotting long missing periods as zero turnover.
         bars=bars[(bars["buy_quote"]+bars["sell_quote"])>0]
         x=bars.index
