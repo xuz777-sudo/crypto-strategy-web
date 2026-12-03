@@ -8,7 +8,7 @@ st.set_page_config(page_title="資料診斷", layout="wide")
 from auth_gate import require_login
 require_login()
 
-st.title("Bybit 資料診斷 V0.6.0")
+st.title("Bybit 資料診斷 V0.6.2")
 st.caption("Bybit 9 項公開行情診斷與系統健檢。")
 
 symbol = st.sidebar.text_input("測試交易對", "BTCUSDT").upper().strip()
@@ -120,7 +120,7 @@ import os
 from datetime import datetime, date
 from zoneinfo import ZoneInfo
 from cloud_state import CloudStateStore
-from binance_market import tradable_symbols, flow_5m
+from binance_market import symbol_snapshot, snapshot_label, flow_5m, bybit_recent_flow
 
 st.markdown("---")
 st.header("系統健檢｜Token 與雲端儲存")
@@ -153,12 +153,20 @@ if st.button("執行系統健檢", key="system_health_check"):
     except Exception as exc:
         checks.append({"項目":"雲端條件讀取","狀態":"FAIL","說明":str(exc)})
     try:
-        symbols=tradable_symbols()
-        checks.append({"項目":"幣安 USDT 永續清單","狀態":"PASS","說明":f"{len(symbols)} 檔"})
+        snapshot=symbol_snapshot()
+        checks.append({"項目":"幣安 USDT 永續清單","狀態":"PASS" if snapshot["source"]=="幣安官方 API" else "CACHE","說明":snapshot_label(snapshot)+" "+snapshot.get("warning","")})
+    except Exception as exc:
+        checks.append({"項目":"幣安 USDT 永續清單","狀態":"FAIL","說明":str(exc)})
+    try:
         flow=flow_5m("BTCUSDT")
         checks.append({"項目":"幣安5分K主動成交額","狀態":"PASS","說明":f"{len(flow)} 根已收盤K"})
     except Exception as exc:
-        checks.append({"項目":"幣安公開行情","狀態":"FAIL","說明":str(exc)})
+        checks.append({"項目":"幣安5分K主動成交額","狀態":"FAIL／冷卻","說明":str(exc)})
+    try:
+        candles,trades=bybit_recent_flow("BTCUSDT")
+        checks.append({"項目":"Bybit 備援5分K與主動成交","狀態":"PASS","說明":f"{len(candles)} 根已收盤K；{len(trades)} 筆最近成交樣本"})
+    except Exception as exc:
+        checks.append({"項目":"Bybit 備援5分K與主動成交","狀態":"FAIL","說明":str(exc)})
     st.dataframe(pd.DataFrame(checks),use_container_width=True,hide_index=True)
 if st.button("測試 GitHub 讀寫（獨立測試檔）", key="system_write_check"):
     try:

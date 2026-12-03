@@ -14,19 +14,19 @@ from score_engine import score_symbol
 from strategy_engine import build_trade_plan
 from cloud_state import CloudStateStore
 from scan_settings import load_settings, save_settings, restore_settings, widget
-from binance_market import tradable_symbols, render_flow
+from binance_market import symbol_snapshot, snapshot_label, render_flow
 
 
 # =============================================================================
 # Page
 # =============================================================================
 
-st.set_page_config(page_title="多空掃描 V0.6.1", layout="wide")
+st.set_page_config(page_title="多空掃描 V0.6.2", layout="wide")
 
 from auth_gate import require_login
 require_login()
 
-st.title("全市場多空掃描 V0.6.1｜SMC 二階段精查＋GitHub 免費保存")
+st.title("全市場多空掃描 V0.6.2｜SMC 二階段精查＋GitHub 免費保存")
 st.caption(
     "預設掃描全部 Bybit USDT 永續，不綁成交量排名。"
     "建立清單後按一次「開始／繼續自動掃描」，系統會自動分批往下掃到全部完成；"
@@ -224,13 +224,19 @@ def build_universe(client: BybitClient, mode: str, quick_n: int, exchange_filter
     )
     universe["symbol"] = universe["symbol"].astype(str).str.upper()
     if exchange_filter == "僅幣安可交易 USDT 永續":
-        allowed = tradable_symbols()
+        snapshot = symbol_snapshot()
+        allowed = snapshot["symbols"]
+        st.info(snapshot_label(snapshot))
+        if snapshot.get("warning"):
+            st.warning(snapshot["warning"])
         universe = universe[universe["symbol"].isin(allowed)].copy()
         if "baseCoin" in instruments.columns:
             bybit_base = instruments.set_index("symbol")["baseCoin"].to_dict()
             universe = universe[universe["symbol"].map(lambda s: bybit_base.get(s) == allowed.get(s))]
         if universe.empty:
             raise RuntimeError("幣安與 Bybit 沒有可比對的交易對")
+        universe["binance_source"] = snapshot_label(snapshot)
+        universe["binance_fetched_at"] = snapshot["fetched_at"]
 
     if not tickers.empty and "symbol" in tickers.columns:
         keep_cols = [
@@ -1346,6 +1352,11 @@ universe = st.session_state.get("scan_universe", [])
 position = int(st.session_state.get("scan_pos", 0))
 
 total = len(universe)
+if universe and universe[0].get("binance_source"):
+    st.caption("本輪幣安清單：" + universe[0]["binance_source"])
+    st.caption("交易前請核對幣安實際可交易狀態；清單為掃描建立時快照。")
+    if time.time() - float(universe[0].get("binance_fetched_at", 0)) > 86400:
+        st.warning("本輪幣安清單已超過24小時，請重新建立清單。")
 done = min(position, total)
 remaining = max(total - done, 0)
 
@@ -1357,6 +1368,8 @@ if total == 0:
     st.stop()
 
 scope_matches = st.session_state.get("scan_signature") == signature
+if exchange_filter == "僅幣安可交易 USDT 永續" and universe:
+    scope_matches = scope_matches and 0 <= time.time() - float(universe[0].get("binance_fetched_at", 0)) <= 86400
 if not scope_matches:
     st.session_state["auto_scan"] = False
     st.session_state["precision_auto"] = False
