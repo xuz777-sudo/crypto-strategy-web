@@ -1,0 +1,51 @@
+name: Crypto alerts V0.6.3
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "probe=Bybit connection; dry_run=10 symbols, no push; test=send test; live=one live cycle"
+        type: choice
+        options:
+          - probe
+          - dry_run
+          - test
+          - live
+        default: probe
+  schedule:
+    - cron: '3-58/5 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: crypto-alert-worker
+  cancel-in-progress: false
+jobs:
+  alerts:
+    if: ${{ !github.event.repository.private && github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' && (inputs.mode != 'live' || vars.NOTIFY_ENABLED == 'true') || github.event_name == 'schedule' && vars.NOTIFY_ENABLED == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install and compile
+        run: |
+          python -m pip install -q -r requirements.txt
+          python -m py_compile notification_worker.py notification_scoring.py
+      - name: Probe public market API
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'probe' }}
+        env:
+          NOTIFY_MODE: probe
+        run: python notification_worker.py
+      - name: Private state and notifications
+        if: ${{ github.event_name == 'schedule' || inputs.mode != 'probe' }}
+        env:
+          NOTIFY_MODE: ${{ github.event_name == 'schedule' && 'live' || inputs.mode }}
+          GITHUB_STATE_TOKEN: ${{ secrets.GITHUB_STATE_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LINE_CHANNEL_ACCESS_TOKEN: ${{ secrets.LINE_CHANNEL_ACCESS_TOKEN }}
+          LINE_USER_ID: ${{ secrets.LINE_USER_ID }}
+        run: python notification_worker.py
