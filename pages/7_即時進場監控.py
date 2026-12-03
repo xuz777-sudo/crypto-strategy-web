@@ -18,12 +18,12 @@ from strategy_engine import build_trade_plan
 # Page
 # =============================================================================
 
-st.set_page_config(page_title="5分K即時進場監控 V0.5.4.2", layout="wide")
+st.set_page_config(page_title="5分K即時進場監控 V0.5.4.3", layout="wide")
 
 from auth_gate import require_login
 require_login()
 
-st.title("5分K 即時進出場監控 V0.5.4.2｜淨風險＋總風險控制")
+st.title("5分K 即時進出場監控 V0.5.4.3｜淨風險＋總風險控制")
 st.caption(
     "讀取第二階段精查保存在 GitHub Private Repo 的候選，只更新候選的最新 5分K，"
     "不重新掃描全市場。所有交易皆為策略虛擬訊號，不代表 Bybit 真實下單。"
@@ -208,8 +208,8 @@ def load_monitor_payload():
             if r.get("交易對")
         }
         return row_map, locks
-    except Exception:
-        return {}, {}
+    except Exception as exc:
+        raise RuntimeError(f"讀取既有監控狀態失敗：{exc}") from exc
 
 
 def load_history_rows():
@@ -220,8 +220,8 @@ def load_history_rows():
 
         payload = body.get("payload", {}) or {}
         return payload.get("history", []) or []
-    except Exception:
-        return []
+    except Exception as exc:
+        raise RuntimeError(f"讀取既有歷史紀錄失敗：{exc}") from exc
 
 
 def save_monitor_payload(rows, locks):
@@ -231,7 +231,7 @@ def save_monitor_payload(rows, locks):
     cloud.save(
         MONITOR_KEY,
         {
-            "version": "V0.5.4.2",
+            "version": "V0.5.4.3",
             "rows": rows,
             "locks": locks,
             "updated_at_utc": now_utc_dt().isoformat(),
@@ -246,7 +246,7 @@ def save_history_rows(history):
     cloud.save(
         HISTORY_KEY,
         {
-            "version": "V0.5.4.2",
+            "version": "V0.5.4.3",
             "history": history,
             "updated_at_utc": now_utc_dt().isoformat(),
         },
@@ -447,7 +447,6 @@ def position_metrics(
     fee_rate,
     slippage_bps,
     leverage,
-    available_portfolio_risk,
 ):
     """
     每筆風險%以含雙邊手續費與進/停損滑價後的淨停損損失反推部位大小。
@@ -869,6 +868,7 @@ def analyze_candidate(
     fee_rate,
     slippage_bps,
     leverage,
+    available_portfolio_risk,
 ):
     symbol = str(precision_row["交易對"]).upper()
     direction = direction_code(precision_row)
@@ -993,6 +993,9 @@ def analyze_candidate(
         sizing.get("淨停損風險USDT"),
         0.0,
     )
+
+    if is_new_entry and (not sizing or not math.isfinite(proposed_net_risk) or proposed_net_risk <= 0):
+        raise RuntimeError("進場風險資料不足，禁止建立虛擬持倉。")
 
     if (
         is_new_entry
@@ -1242,7 +1245,7 @@ chase_atr = st.sidebar.slider(
 
 auto_refresh = st.sidebar.toggle(
     "每 5 分鐘自動更新",
-    value=True,
+    value=False,
 )
 
 st.sidebar.markdown("---")
@@ -1339,8 +1342,12 @@ st.metric("目前候選來源", len(candidates))
 # =============================================================================
 
 def render_monitor():
-    previous_map, locks = load_monitor_payload()
-    history = load_history_rows()
+    try:
+        previous_map, locks = load_monitor_payload()
+        history = load_history_rows()
+    except Exception as exc:
+        st.error(f"雲端讀取失敗，本輪不寫入：{exc}")
+        return
 
     current_rows = []
     invalid_rows = []
@@ -1452,15 +1459,39 @@ def render_monitor():
 
     live.empty()
 
-    save_monitor_payload(current_rows, locks)
-    save_history_rows(history)
+    if not current_rows:
+        st.error("本輪沒有成功取得監控結果，已停止雲端寫入，保留上一輪資料。")
+        if errors:
+            st.dataframe(pd.DataFrame(errors), use_container_width=True, hide_index=True)
+        if previous_map:
+            st.caption("上一次保存的監控狀態（非即時）")
+            st.dataframe(pd.DataFrame(previous_map.values()), use_container_width=True, hide_index=True)
+        return
+
+    # Never discard an existing open position because a scan/filter or an API call omitted it.
+    fresh_symbols = {str(r.get("交易對", "")).upper() for r in current_rows}
+    preserved_count = 0
+    for symbol, old_row in previous_map.items():
+        if symbol not in fresh_symbols and str(old_row.get("監控狀態", "")) in OPEN_TRADE_STATUSES:
+            retained = dict(old_row)
+            retained["提示"] = "本輪未成功更新，保留上次持倉狀態；價格非即時。"
+            current_rows.append(retained)
+            preserved_count += 1
+    if preserved_count:
+        st.warning(f"{preserved_count} 檔既有持倉本輪未更新，已保留，請勿視為即時價格。")
+
+    try:
+        # Persist history first, so a closed trade is not lost if the monitor write fails.
+        save_history_rows(history)
+        save_monitor_payload(current_rows, locks)
+    except Exception as exc:
+        st.error(f"雲端保存未完整成功：{exc}；請確認 GitHub 紀錄後再更新。")
+        if errors:
+            st.dataframe(pd.DataFrame(errors), use_container_width=True, hide_index=True)
+        return
 
     current_df = pd.DataFrame(current_rows)
     history_df = pd.DataFrame(history)
-
-    if current_df.empty:
-        st.error("本輪沒有成功取得監控結果。")
-        return
 
     # -----------------------------------------------------------------
     # Summary
@@ -1572,7 +1603,7 @@ def render_monitor():
         f'虧損 {stats["虧損筆"]} 筆 ｜ '
         f'保本 {stats["保本筆"]} 筆。'
         "毛 R 以原始 Entry→Stop 價差為基準；"
-        "V0.5.4.2 的每筆風險%已含雙邊手續費與進出場滑價，並限制帳戶總風險。"
+        "V0.5.4.3 的每筆風險%已含雙邊手續費與進出場滑價，並限制帳戶總風險。"
     )
 
     # -----------------------------------------------------------------
@@ -1767,8 +1798,12 @@ def auto_monitor_fragment():
         render_monitor()
 
     else:
-        previous_map, _ = load_monitor_payload()
-        history = load_history_rows()
+        try:
+            previous_map, _ = load_monitor_payload()
+            history = load_history_rows()
+        except Exception as exc:
+            st.error(f"讀取雲端紀錄失敗：{exc}")
+            return
 
         st.info(
             "自動更新已關閉，目前顯示 GitHub 上一次保存的結果。"
