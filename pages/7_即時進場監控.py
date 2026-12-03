@@ -19,6 +19,10 @@ from strategy_engine import build_trade_plan
 # =============================================================================
 
 st.set_page_config(page_title="5分K即時進場監控 V0.5.4.2", layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("5分K 即時進出場監控 V0.5.4.2｜淨風險＋總風險控制")
 st.caption(
     "讀取第二階段精查保存在 GitHub Private Repo 的候選，只更新候選的最新 5分K，"

@@ -4,6 +4,10 @@ from score_engine import score_symbol
 from strategy_engine import build_trade_plan
 
 st.set_page_config(page_title="5分K短線",layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("5分K短線進出場 V0.1")
 symbol=st.sidebar.text_input("交易對","BTCUSDT").upper().strip()
 min_score=st.sidebar.number_input("最低觸發分數",60,150,90,5)

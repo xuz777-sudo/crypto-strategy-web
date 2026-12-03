@@ -4,6 +4,10 @@ import pandas as pd
 from bybit_client import BybitClient
 
 st.set_page_config(page_title="資料診斷", layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("Bybit 資料診斷 V0.1")
 st.caption("Cloud Run 部署後先跑這一頁；8 項全部 PASS 再繼續開發 SMC。")
 

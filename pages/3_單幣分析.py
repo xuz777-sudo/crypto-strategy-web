@@ -13,6 +13,10 @@ from smc_engine import analyze_smc
 
 
 st.set_page_config(page_title="單幣分析", layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("單幣完整分析 V0.2｜SMC 多週期")
 st.caption("1H / 15分K 判斷方向，5分K負責短線進出場；整合 BOS、CHoCH、FVG、Order Block、Liquidity Sweep、Premium / Discount。")
 

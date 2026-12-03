@@ -2,6 +2,10 @@ import streamlit as st
 from bybit_client import BybitClient
 
 st.set_page_config(page_title="市場總覽",layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("幣圈市場總覽 V0.1")
 client=BybitClient()
 

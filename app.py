@@ -6,6 +6,10 @@ st.set_page_config(
     layout="wide",
 )
 
+from auth_gate import require_login
+require_login()
+
+
 st.title("Crypto Strategy Web V0.1")
 st.caption(
     "Bybit USDT 永續｜SMC + 趨勢 + 動能 + 成交量 + OI/Funding/多空比｜5分K短線｜基礎回測"

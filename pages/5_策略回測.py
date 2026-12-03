@@ -2,9 +2,13 @@ from datetime import datetime,timedelta,timezone
 import streamlit as st
 import pandas as pd
 from bybit_client import BybitClient
-from backtest_engine import BacktestConfig,run_backtest
 
 st.set_page_config(page_title="策略回測",layout="wide")
+
+from auth_gate import require_login
+require_login()
+from backtest_engine import BacktestConfig,run_backtest
+
 st.title("Crypto 5分K策略回測 V0.1")
 symbol=st.sidebar.text_input("交易對","BTCUSDT").upper().strip()
 days=st.sidebar.selectbox("回測期間",[7,14,30,60],index=0,format_func=lambda x:f"近{x}天")

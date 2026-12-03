@@ -20,6 +20,10 @@ from cloud_state import CloudStateStore
 # =============================================================================
 
 st.set_page_config(page_title="多空掃描 V0.5.2", layout="wide")
+
+from auth_gate import require_login
+require_login()
+
 st.title("全市場多空掃描 V0.5.2｜SMC 二階段精查＋GitHub 免費保存")
 st.caption(
     "預設掃描全部 Bybit USDT 永續，不綁成交量排名。"
