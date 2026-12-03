@@ -21,12 +21,12 @@ from binance_market import tradable_symbols, render_flow
 # Page
 # =============================================================================
 
-st.set_page_config(page_title="多空掃描 V0.6.0", layout="wide")
+st.set_page_config(page_title="多空掃描 V0.6.1", layout="wide")
 
 from auth_gate import require_login
 require_login()
 
-st.title("全市場多空掃描 V0.6.0｜SMC 二階段精查＋GitHub 免費保存")
+st.title("全市場多空掃描 V0.6.1｜SMC 二階段精查＋GitHub 免費保存")
 st.caption(
     "預設掃描全部 Bybit USDT 永續，不綁成交量排名。"
     "建立清單後按一次「開始／繼續自動掃描」，系統會自動分批往下掃到全部完成；"
@@ -1308,11 +1308,15 @@ if clear_clicked:
 
 if build_clicked:
     save_settings()
-    reset_scan()
+    st.session_state["auto_scan"] = False
+    st.session_state["precision_auto"] = False
 
     try:
         with st.spinner("正在建立全市場掃描清單..."):
             universe_df = build_universe(client, mode, int(quick_n), exchange_filter)
+        if universe_df.empty:
+            raise RuntimeError("新掃描清單為空，保留舊結果。")
+        reset_scan()
 
         st.session_state["scan_universe"] = universe_df.to_dict("records")
         st.session_state["scan_pos"] = 0
@@ -1331,7 +1335,7 @@ if build_clicked:
         st.success(f"掃描清單建立完成：{len(universe_df)} 檔")
         cloud_save_all(show_message=False)
     except Exception as exc:
-        st.error(f"建立掃描清單失敗：{exc}")
+        st.error(f"建立掃描清單失敗：{exc}；已保留舊掃描與精查資料。")
 
 
 # =============================================================================
@@ -1352,8 +1356,11 @@ if total == 0:
     )
     st.stop()
 
-if st.session_state.get("scan_signature") != signature:
-    st.warning("掃描範圍設定已變更。請按「建立／重設」重新建立清單。")
+scope_matches = st.session_state.get("scan_signature") == signature
+if not scope_matches:
+    st.session_state["auto_scan"] = False
+    st.session_state["precision_auto"] = False
+    st.warning("掃描範圍已變更；以下為舊清單結果，不代表目前所選交易所。請成功建立新清單後再掃描或精查。")
 
 auto_scan = bool(st.session_state.get("auto_scan", False))
 
@@ -1367,7 +1374,7 @@ ctrl1, ctrl2, ctrl3, ctrl4 = st.columns([1.2, 1.0, 1.0, 2.8])
 start_auto_clicked = ctrl1.button(
     "▶ 開始／繼續自動掃描",
     type="primary",
-    disabled=(remaining == 0 or auto_scan),
+    disabled=(remaining == 0 or auto_scan or not scope_matches),
     use_container_width=True,
 )
 
@@ -1379,7 +1386,7 @@ pause_clicked = ctrl2.button(
 
 one_batch_clicked = ctrl3.button(
     "掃描一批",
-    disabled=(remaining == 0 or auto_scan),
+    disabled=(remaining == 0 or auto_scan or not scope_matches),
     use_container_width=True,
 )
 
@@ -1739,7 +1746,7 @@ if current_position >= total:
 # V0.4 第二階段精查執行區
 # =============================================================================
 
-if current_position >= total:
+if current_position >= total and scope_matches:
     st.markdown("---")
     st.markdown("## 第二階段精查")
     st.caption(

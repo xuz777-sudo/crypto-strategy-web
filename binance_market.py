@@ -7,10 +7,57 @@ from plotly.subplots import make_subplots
 
 BASE = "https://fapi.binance.com"
 
+import math
+import re
+import time
+import threading
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from zoneinfo import ZoneInfo
+
+@st.cache_resource(show_spinner=False)
+def _rate_state():
+    return {"lock": threading.Lock(), "until": 0.0, "reason": ""}
+
+def _cooldown_message(state):
+    until = datetime.fromtimestamp(state["until"], timezone.utc).astimezone(ZoneInfo("Asia/Taipei"))
+    seconds = max(0, math.ceil(state["until"] - time.time()))
+    return f'{state["reason"]}；暫停幣安請求至 {until:%Y-%m-%d %H:%M:%S} 台灣時間（剩餘 {seconds} 秒）'
+
 def get(path, params=None):
-    r = requests.get(BASE+path, params=params, timeout=15)
-    r.raise_for_status()
-    return r.json()
+    state = _rate_state()
+    with state["lock"]:
+        if time.time() < state["until"]:
+            raise RuntimeError(_cooldown_message(state))
+        r = requests.get(BASE+path, params=params, timeout=15)
+        if r.status_code in (418, 429):
+            now = time.time()
+            try:
+                body = r.json()
+                msg = str(body.get("msg", ""))[:250] if isinstance(body, dict) else ""
+            except ValueError:
+                msg = ""
+            deadlines = []
+            retry = r.headers.get("Retry-After", "")
+            if retry:
+                try:
+                    delay = float(retry)
+                    if math.isfinite(delay) and delay >= 0:
+                        deadlines.append(now + delay)
+                except ValueError:
+                    try:
+                        deadlines.append(parsedate_to_datetime(retry).timestamp())
+                    except (ValueError, TypeError, OverflowError):
+                        pass
+            match = re.search(r"banned until\s+(\d{13})", msg, re.IGNORECASE)
+            if match:
+                deadlines.append(int(match.group(1))/1000)
+            # No retry header/deadline: conservatively stop for 24h (418) or 5 min (429).
+            state["until"] = max([now + 1, *deadlines]) if deadlines else now + (86400 if r.status_code == 418 else 300)
+            state["reason"] = f"HTTP {r.status_code} 幣安限制請求" + (f"：{msg}" if msg else "") + ("（未提供解除時間，採保守冷卻）" if not deadlines else "")
+            raise RuntimeError(_cooldown_message(state))
+        r.raise_for_status()
+        return r.json()
 
 @st.cache_data(ttl=600, show_spinner=False)
 def tradable_symbols():
@@ -48,8 +95,7 @@ def render_flow(symbols):
         st.info("目前沒有進場條件成立的交易對。")
         return
     symbol = st.selectbox("交易對（多空力道）", symbols, key="flow_symbol")
-    if st.button("更新力道及5分K", key="flow_refresh"):
-        flow_5m.clear()
+    st.button("更新力道及5分K（30秒快取）", key="flow_refresh")
     try:
         if symbol not in tradable_symbols():
             st.warning("此交易對不在幣安可交易 USDT 永續清單。")
