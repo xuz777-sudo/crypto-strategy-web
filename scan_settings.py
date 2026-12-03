@@ -25,7 +25,7 @@ KEY = "settings/market_scan"
 PREFIX = "scan_setting_"
 
 def load_settings():
-    if st.session_state.get("_settings_initialized"):
+    if st.session_state.get("_settings_initialized") and all(PREFIX + k in st.session_state for k in DEFAULTS):
         return
     store = CloudStateStore()
     values = DEFAULTS.copy()
@@ -59,15 +59,20 @@ def load_settings():
     except Exception as exc:
         st.session_state["_settings_error"] = str(exc)
         st.session_state["_settings_read_ok"] = False
+    if not st.session_state.get("_settings_read_ok") and st.session_state.get("_settings_snapshot"):
+        values = st.session_state["_settings_snapshot"].copy()
     for name, value in values.items():
         st.session_state[PREFIX + name] = value
+    st.session_state["_settings_snapshot"] = values.copy()
     st.session_state["_settings_initialized"] = True
 
 def save_settings(force=False):
     if not force and not st.session_state.get("_settings_read_ok"):
         return
+    values = {k: st.session_state.get(PREFIX+k,v) for k,v in DEFAULTS.items()}
+    st.session_state["_settings_snapshot"] = values.copy()
     try:
-        result = CloudStateStore().save(KEY, {"settings": {k: st.session_state.get(PREFIX+k,v) for k,v in DEFAULTS.items()}})
+        result = CloudStateStore().save(KEY, {"settings": values})
         st.session_state["_settings_saved_at"] = result.get("saved_at_utc")
         st.session_state["_settings_error"] = ""
         st.session_state["_settings_read_ok"] = True
