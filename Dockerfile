@@ -13,8 +13,4 @@ COPY . .
 
 EXPOSE 8080
 
-CMD streamlit run app.py \
-    --server.address=0.0.0.0 \
-    --server.port=$PORT \
-    --server.headless=true \
-    --browser.gatherUsageStats=false
+CMD ["python", "auth_proxy.py"]
