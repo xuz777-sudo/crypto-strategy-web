@@ -10,6 +10,7 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+RUN python -m unittest -q test_backtest_engine
 
 EXPOSE 8080
 
