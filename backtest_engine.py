@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import numpy as np
 import pandas as pd
 from indicators import prepare_indicators
-from smc_engine import confirmed_swings
+from smc_engine import detect_swings
 
 @dataclass
 class BacktestConfig:
@@ -15,21 +15,22 @@ class BacktestConfig:
     use_short: bool=True
 
 def _frame(df):
-    x=confirmed_swings(prepare_indicators(df))
-    ch=pd.Series(np.nan,index=x.index); cl=pd.Series(np.nan,index=x.index)
-    for _,r in x.iterrows():
-        if pd.notna(r["swing_high_confirmed_at"]):
-            idx=x.index[x["startTime"]==r["swing_high_confirmed_at"]]
-            if len(idx): ch.loc[idx[0]]=r["swing_high"]
-        if pd.notna(r["swing_low_confirmed_at"]):
-            idx=x.index[x["startTime"]==r["swing_low_confirmed_at"]]
-            if len(idx): cl.loc[idx[0]]=r["swing_low"]
-    x["CONF_HIGH"]=ch.ffill(); x["CONF_LOW"]=cl.ffill()
+    # detect_swings returns confirmation bar POSITIONS, not timestamps.
+    # Publish each pivot only at its confirmation candle to avoid lookahead.
+    x=detect_swings(prepare_indicators(df.sort_values("startTime").drop_duplicates("startTime").reset_index(drop=True)))
+    for side,name in [("high","CONF_HIGH"),("low","CONF_LOW")]:
+        levels=np.full(len(x),np.nan)
+        positions=x[f"swing_{side}_confirmed_at"].notna()
+        for position,price in zip(x.loc[positions,f"swing_{side}_confirmed_at"],x.loc[positions,f"swing_{side}"]):
+            levels[int(position)]=float(price)
+        x[name]=pd.Series(levels,index=x.index).ffill()
     x["LONG_SIGNAL"]=(x["close"]>x["CONF_HIGH"])&(x["close"].shift(1)<=x["CONF_HIGH"].shift(1))&(x["EMA20"]>x["EMA60"])&(x["MACD_HIST"]>0)&(x["ADX14"]>=20)
     x["SHORT_SIGNAL"]=(x["close"]<x["CONF_LOW"])&(x["close"].shift(1)>=x["CONF_LOW"].shift(1))&(x["EMA20"]<x["EMA60"])&(x["MACD_HIST"]<0)&(x["ADX14"]>=20)
     return x
 
 def run_backtest(df_5m,cfg):
+    if df_5m.empty:
+        return pd.DataFrame(),{"trades":0,"win_rate":np.nan,"avg_return":np.nan,"profit_factor":np.nan}
     x=_frame(df_5m); trades=[]; i=1
     while i<len(x)-1:
         sig=x.iloc[i]; side=None
@@ -38,7 +39,7 @@ def run_backtest(df_5m,cfg):
         if side is None: i+=1; continue
         ei=i+1; er=x.iloc[ei]; raw=float(er["open"])
         entry=raw*(1+cfg.slippage_pct if side=="LONG" else 1-cfg.slippage_pct)
-        a=float(er.get("ATR14",np.nan))
+        a=float(sig.get("ATR14",np.nan))  # known at next candle open
         if not np.isfinite(a) or a<=0: i+=1; continue
         risk=cfg.stop_atr*a
         stop=entry-risk if side=="LONG" else entry+risk
