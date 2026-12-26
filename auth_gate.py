@@ -24,6 +24,21 @@ def _digest(value):
 
 
 def require_login():
+    # Production requests are authenticated by the loopback-only gateway.
+    proxy_key = os.environ.get("CRYPTO_AUTH_PROXY_KEY")
+    if proxy_key:
+        headers = st.context.headers
+        supplied = headers.get("X-Crypto-Proxy-Key", "")
+        try:
+            expiry = int(headers.get("X-Crypto-Session-Expiry", "0"))
+        except (TypeError, ValueError):
+            expiry = 0
+        if not isinstance(supplied, str) or not hmac.compare_digest(supplied, proxy_key) or expiry <= time.time():
+            st.error("登入已失效，請重新整理頁面並登入。")
+            st.stop()
+        st.sidebar.markdown('[登出此瀏覽器](/_auth/logout)')
+        return
+
     password = os.environ.get("APP_PASSWORD", "")
     if len(password) < 20:
         st.error("網站尚未設定安全登入。請在部署平台設定至少 20 字元的 APP_PASSWORD。")
