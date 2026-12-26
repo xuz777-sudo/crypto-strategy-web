@@ -17,8 +17,12 @@ fee=st.sidebar.number_input("單邊手續費 %",0.0,1.0,0.055,0.005)/100
 slip=st.sidebar.number_input("單邊滑價 %",0.0,1.0,0.020,0.005)/100
 if st.button("開始回測",type="primary"):
     try:
-        c=BybitClient(); end=datetime.now(timezone.utc); start=end-timedelta(days=int(days))
+        c=BybitClient(); cutoff=pd.Timestamp.now(tz="UTC").floor("5min")
+        end=cutoff-timedelta(milliseconds=1); start=cutoff-timedelta(days=int(days))
         df=c.kline_range(symbol,"5",int(start.timestamp()*1000),int(end.timestamp()*1000))
+        if df.empty:
+            st.warning("交易所未回傳此期間的 K 線資料，請確認交易對或稍後重試。"); st.stop()
+        df=df.loc[df["startTime"]<cutoff].reset_index(drop=True)
         t,s=run_backtest(df,BacktestConfig(fee_pct=fee,slippage_pct=slip,use_long=use_long,use_short=use_short))
         a,b,d,e=st.columns(4); a.metric("交易",s["trades"])
         b.metric("勝率","N/A" if pd.isna(s["win_rate"]) else f"{s['win_rate']:.1f}%")
